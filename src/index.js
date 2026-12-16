@@ -1,0 +1,218 @@
+import http from 'node:http';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { encodeConfig, decodeConfig, configPage, DEFAULT_CONFIG } from './config.js';
+import { getStreams, getSubtitles, streamUrls, parseExtra, fetchTextLimited } from './stremio.js';
+import { extractEmbeddedTracks, bestReference } from './extract.js';
+import { parseSubtitle } from './parser.js';
+import { alignTimelines } from './retimer.js';
+import { retimeSubtitle, cuesToSrt } from './writer.js';
+
+const PORT = Number(process.env.PORT || 7000);
+const HOST = process.env.HOST || '0.0.0.0';
+const VERSION = '1.0.0';
+const synced = new Map();
+const resultCache = new Map();
+
+function hash(s) {
+  return createHash('sha256').update(s).digest('hex');
+}
+
+function cors(res, code = 200, body = '', type = 'application/json') {
+  res.writeHead(code, {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': '*',
+    'Content-Type': `${type}; charset=utf-8`,
+    'Cache-Control': 'public, max-age=300',
+  });
+  res.end(body);
+}
+
+function json(res, data, code = 200) {
+  cors(res, code, JSON.stringify(data));
+}
+
+function publicBase(req) {
+  const proto = req.headers['x-forwarded-proto'] || 'http';
+  const host = req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`;
+  return `${proto}://${host}`;
+}
+
+function manifest(cfg) {
+  const suffix = cfg ? hash(JSON.stringify(cfg)).slice(0, 8) : 'configure';
+  return {
+    id: `org.nuvio.subsync.${suffix}`,
+    version: VERSION,
+    name: 'Sub Sync (AutoSync)',
+    description: 'Auto-syncs addon subtitles to the timing of the embedded subtitles in the played video.',
+    types: ['movie', 'series', 'channel', 'tv'],
+    resources: [{ name: 'subtitles', types: ['movie', 'series', 'channel', 'tv'] }],
+    catalogs: [],
+    behaviorHints: { configurable: true, configurationRequired: !cfg },
+  };
+}
+
+function storeSynced(body, ext, base) {
+  const token = hash(body + Date.now() + Math.random()).slice(0, 24);
+  synced.set(token, { body, ext, ts: Date.now() });
+  if (synced.size > 500) {
+    const oldest = [...synced.entries()].sort((a, b) => a[1].ts - b[1].ts)[0];
+    if (oldest) synced.delete(oldest[0]);
+  }
+  return `${base}/synced/${token}.${ext}`;
+}
+
+async function withTimeout(promise, ms, fallback) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), ms); }),
+    ]);
+  } catch {
+    return fallback;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function findReference(cfg, type, videoId) {
+  const streams = await withTimeout(getStreams(cfg.streamAddonUrl, type, videoId), 8000, { streams: [] });
+  const urls = streamUrls(streams).slice(0, Math.max(1, cfg.maxStreams || 4));
+  if (!urls.length) return null;
+  const results = await Promise.allSettled(urls.map((url) =>
+    withTimeout(extractEmbeddedTracks(url, {}, { timeout: 6000, totalTimeout: 10000 }), 12000, [])));
+  const tracks = results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+  return tracks.sort((a, b) => b.cues.length - a.cues.length);
+}
+
+async function syncSubtitle(cfg, sub, references, base) {
+  const body = await fetchTextLimited(sub.url, {}, 4 * 1024 * 1024, cfg.timeoutMs || 15000);
+  const parsed = parseSubtitle(body, sub.url);
+  if (parsed.cues.length < 4) return sub;
+  if (!references.length) {
+    if (!cfg.fallbackOffsetMs) return sub;
+    const offset = cfg.fallbackOffsetMs;
+    const retimed = retimeSubtitle(body, parsed.format, (t) => t + offset, (t) => t + offset);
+    const finalBody = retimed.body || cuesToSrt(parsed.cues.map((c) => ({
+      start: c.start + offset, end: c.end + offset, text: c.text,
+    })));
+    return { ...sub, url: storeSynced(finalBody, retimed.body ? retimed.format : 'srt', base),
+      label: `${sub.label || sub.lang || ''} [offset ${offset >= 0 ? '+' : ''}${offset}ms]`.trim() };
+  }
+  let alignment = null;
+  for (const reference of references) {
+    const candidate = alignTimelines(reference.cues, parsed.cues, {
+      wide: !!cfg.wide,
+      localAnchor: cfg.localAnchor !== false,
+    });
+    if (!candidate || !candidate.confident) continue;
+    if (!alignment || candidate.score > alignment.score) alignment = candidate;
+    if (cfg.thorough === false && candidate.score >= 0.90) break;
+  }
+  if (process.env.DEBUG_SUBSYNC) {
+    console.error('[subsync]', sub.url, 'refs=', references.length,
+      'alignment=', alignment && {
+        method: alignment.method, scale: alignment.scale, intercept: alignment.intercept,
+        confident: alignment.confident, reason: alignment.reason,
+      });
+  }
+  if (!alignment) return sub;
+  if (cfg.toleranceMs > 0 && alignment.maxShiftMs <= cfg.toleranceMs) return sub;
+  const retimed = retimeSubtitle(body, parsed.format, alignment.mapStart, alignment.mapEnd);
+  let finalBody = retimed.body;
+  let ext = retimed.format;
+  if (!finalBody) {
+    finalBody = cuesToSrt(parsed.cues.map((c) => ({
+      start: alignment.mapStart(c.start), end: alignment.mapEnd(c.end), text: c.text,
+    })));
+    ext = 'srt';
+  }
+  return {
+    ...sub,
+    url: storeSynced(finalBody, ext, base),
+    label: `${sub.label || sub.lang || ''} [AutoSync]`.trim(),
+  };
+}
+
+async function handleSubtitles(req, res, cfg, type, id, extra, base) {
+  const cacheKey = `${hash(JSON.stringify(cfg))}|${type}|${id}|${extra}`;
+  const cached = resultCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < 10 * 60 * 1000) return json(res, cached.data);
+
+  const extraObj = parseExtra(extra);
+  const videoId = extraObj.videoID || id;
+  const [upstream, reference] = await Promise.all([
+    withTimeout(getSubtitles(cfg.subAddonUrl, type, id, extra), 12000, { subtitles: [] }),
+    findReference(cfg, type, videoId),
+  ]);
+  const subs = upstream.subtitles || [];
+  const out = await Promise.all(subs.map((sub) =>
+    withTimeout(syncSubtitle(cfg, sub, reference, base), cfg.timeoutMs || 15000, sub)));
+  const data = { subtitles: out, cacheMaxAge: 3600 };
+  resultCache.set(cacheKey, { data, ts: Date.now() });
+  if (resultCache.size > 300) resultCache.delete(resultCache.keys().next().value);
+  json(res, data);
+}
+
+const server = http.createServer(async (req, res) => {
+  if (req.method === 'OPTIONS') return cors(res, 204, '');
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const path = decodeURIComponent(url.pathname);
+  const base = publicBase(req);
+
+  if (path === '/health') return json(res, { ok: true, version: VERSION });
+  if (path === '/' || path === '/configure') return cors(res, 200, configPage(base), 'text/html');
+  if (path === '/install') {
+    const cfg = {
+      streamAddonUrl: url.searchParams.get('streamAddonUrl'),
+      subAddonUrl: url.searchParams.get('subAddonUrl'),
+      toleranceMs: Number(url.searchParams.get('toleranceMs') ?? 300),
+      thorough: url.searchParams.get('thorough') === 'on',
+      wide: url.searchParams.get('wide') === 'on',
+      localAnchor: url.searchParams.get('localAnchor') === 'on',
+      fallbackOffsetMs: Number(url.searchParams.get('fallbackOffsetMs') || 0),
+    };
+    const token = encodeConfig(cfg);
+    res.writeHead(302, { Location: `/${token}/manifest.json`, 'Access-Control-Allow-Origin': '*' });
+    return res.end();
+  }
+
+  const parts = path.split('/').filter(Boolean);
+  if (parts.length === 1 && parts[0] === 'manifest.json') return json(res, manifest(null));
+
+  if (parts.length >= 2 && parts[1] === 'manifest.json') {
+    const cfg = decodeConfig(parts[0]);
+    if (!cfg) return json(res, { error: 'invalid configuration' }, 400);
+    return json(res, manifest(cfg));
+  }
+
+  if ((parts.length >= 2 && parts[0] === 'synced') ||
+      (parts.length >= 3 && parts[1] === 'synced')) {
+    const token = (parts[0] === 'synced' ? parts[1] : parts[2]).replace(/\.(srt|vtt|ass|ssa)$/i, '');
+    const item = synced.get(token);
+    if (!item) return cors(res, 404, 'Not found', 'text/plain');
+    const type = item.ext === 'vtt' ? 'text/vtt' : item.ext === 'ass' ? 'text/x-ass' : 'application/x-subrip';
+    return cors(res, 200, item.body, type);
+  }
+
+  if (parts.length >= 4 && ['subtitles', 'subtitle'].includes(parts[1])) {
+    const cfg = decodeConfig(parts[0]);
+    if (!cfg) return json(res, { error: 'invalid configuration' }, 400);
+    const type = parts[2];
+    const id = parts[3];
+    const extra = parts.slice(4).join('/').replace(/\.json$/, '');
+    return handleSubtitles(req, res, cfg, type, id, extra, base);
+  }
+
+  return json(res, { error: 'not found' }, 404);
+});
+
+export { server };
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  server.listen(PORT, HOST, () => {
+    console.log(`stremio-sub-sync listening on http://${HOST}:${PORT}`);
+  });
+}

@@ -1,0 +1,18 @@
+services:
+  sub-sync:
+    build: .
+    image: ghcr.io/6zev/sub-sync:latest
+    container_name: sub-sync
+    ports:
+      - "${PORT:-7000}:${PORT:-7000}"
+    environment:
+      PORT: ${PORT:-7000}
+      HOST: 0.0.0.0
+      DEBUG_SUBSYNC: ${DEBUG_SUBSYNC:-0}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

@@ -1,0 +1,91 @@
+# stremio-sub-sync
+
+Addon Stremio nhận vào **link addon stream** và **link addon sub**, rồi tự động đồng bộ phụ đề từ addon sub theo timing của phụ đề nhúng trong video mà addon stream phát. Đây là bản port server-side của tính năng **AutoSync** trong [NuvioTV](https://github.com/NuvioMedia/NuvioTV) / [NuvioMobile](https://github.com/NuvioMedia/NuvioMobile).
+
+## Chạy
+
+```bash
+node src/index.js          # http://localhost:7000
+PORT=8080 node src/index.js
+npm test                   # 10 tests
+```
+
+Không cần dependency, không cần ffmpeg. Node.js >= 18.
+
+Mở `http://localhost:7000` (hoặc `/configure`) để nhập:
+
+- **Stream addon manifest URL** — addon cung cấp stream video.
+- **Subtitle addon manifest URL** — addon cung cấp phụ đề cần sync.
+- **Tolerance (ms)** — mặc định `300`; hiệu chỉnh nhỏ hơn giá trị này giữ nguyên timing gốc. Đặt `0` để luôn áp dụng.
+- **Thorough search** — thử tất cả reference track; tắt thì dừng ở match đầu tiên đủ tốt.
+- **Search ±10 min offsets** — mở rộng vùng tìm offset (mặc định ±180s).
+- **Local per-line anchoring** — căn chỉnh từng dòng theo reference.
+- **Fallback offset (ms)** — offset cố định khi không tìm được reference; `0` = giữ nguyên phụ đề.
+
+Nút **Install addon** trả về URL dạng `/{base64-config}/manifest.json`; copy URL này vào Stremio → Addons → Install From URL.
+
+## Kiến trúc và luồng hoạt động
+
+Stremio **không bao giờ truyền URL stream đang phát cho subtitle addon**. Request `/subtitles/:type/:id/:extra.json` chỉ có `type`, `id` (= videoId, ví dụ `tt1254207` hoặc `tt0898266:9:17`) và `extra` (`videoHash`, `videoSize`, `filename`). Vì vậy addon tự truy vấn stream addon để lấy các stream URL rồi dùng chính chúng làm nguồn tham chiếu:
+
+```
+GET /{cfg}/subtitles/:type/:id/:extra.json
+    ├── upstream sub addon: GET /subtitles/:type/:id/:extra.json  -> [{id,url,lang}]
+    └── upstream stream addon: GET /stream/:type/:videoId.json    -> [{url}, ...]
+              └── với mỗi URL: đọc container metadata qua HTTP Range
+                    ├── Matroska: Segment -> SeekHead/Info/Tracks/Cues
+                    └── MP4: moov/trak/mdia/stts                  -> embedded reference cues
+    ├── parse phụ đề (SRT/VTT/ASS/TTML) -> cues {start,end,text}
+    ├── alignTimelines(referenceCues, subtitleCues)
+    │     └── activity bitset cross-correlation + FPS scale search + delay-only validation
+    ├── retimeSubtitle(): ghi lại timestamp (giữ nguyên markup/ASS style)
+    └── trả về subtitle object với url = /synced/:token.srt
+```
+
+Nếu có nhiều stream/reference track, addon thử từng cái và chọn alignment có điểm cao nhất. Không tìm được match đủ tin cậy → trả nguyên subtitle gốc (hoặc áp `fallbackOffsetMs`).
+
+## Thuật toán AutoSync đã port
+
+Nguồn Kotlin gốc (NuvioMobile, `composeApp/src/commonMain/kotlin/com/nuvio/app/features/autosync/`):
+
+| File gốc | File port | Vai trò |
+|---|---|---|
+| `AutoSyncSubtitleCueParser.kt` | `src/parser.js` | parse SRT/VTT/ASS/TTML → cue (ms) |
+| `AutoSyncTimelineRetime.kt` | `src/retimer.js` | activity correlation, delay-only, affine FPS, local anchoring |
+| `AutoSyncSubtitleTextRetimer.kt` | `src/writer.js` | ghi lại timestamp, giữ style/positioning |
+| `EmbeddedSubtitleTimelineLoader.kt`, `Mp4SubtitleSampleTables.kt` | `src/extract.js` | đọc Cues (MKV) / stts (MP4) qua HTTP Range |
+
+Điểm chính của thuật toán:
+
+- **Activity timeline**: bitset các bin mà cue đang active; bin coarse `500ms`, fine `100ms`; cue duration clamp `20s`; scale chỉ xét trong `[0.94, 1.06]`.
+- **Score**: `0.72 * precision + 0.28 * recall` của giao bitset, với hệ số phạt `0.85 + 0.15 * visibility` khi target chỉ hiện một phần.
+- **Scale candidates**: `1.0`, các tỉ lệ FPS `25/23.976`, `23.976/25`, `25/24`, `24/25`, `24/23.976`, `23.976/24`, cộng tỉ lệ span và trimmed p10–p90 span.
+- **Offset**: tìm trong `±180s` (tuỳ chọn `±600s`) trên bin `500ms`, sau đó fine-search bin `100ms` quanh vùng tie; tie-break bằng `startAgreement` (start cách <= 200ms).
+- **Margin**: `bestScore − secondBestScore` với transform khác biệt >= 3000ms; ngưỡng chấp nhận `score >= 0.55`, `margin >= 0.02`.
+- **Delay-only**: khi scale≈1, kiểm tra offset nhất quán trong 3 phần của phim (mỗi phần >= 0.68 và lệch <= 500ms), rồi snapping về median chính xác của `refStart − targetStart`.
+- **Transform cuối**: `t' = round(t * scale + intercept)`; tuỳ chọn căn lại từng cue theo reference với median-lọc ±250ms.
+- **Dung sai**: nếu `maxShiftMs <= toleranceMs` thì giữ nguyên phụ đề (không sửa file).
+
+## Giới hạn
+
+- Chỉ đọc **text-based** embedded subtitle timing (MKV Cues / MP4 `tx3g`/`wvtt`). PGS/DVD subtitle (bitmap) cho timing qua Cues nhưng nội dung text không đọc được — không sao vì thuật toán chỉ cần timing.
+- Stream addon phải trả stream có `url` http(s) và server hỗ trợ HTTP Range. Magnet/infoHash không xử lý được.
+- Không port audio-based sync (sherpa-onnx ASR) vì đây là cơ chế on-device; dùng embedded reference là đủ cho trường hợp thông thường.
+- Reference timing từ MKV Cues là ước lượng (`DEFAULT_CUE_DURATION=5s`, `MAX_INTER=4s`, `LAST=2s`) nên độ chính xác cuối cùng phụ thuộc vào chất lượng index.
+
+## Docker / GHCR
+
+```bash
+docker build -t ghcr.io/6zev/sub-sync:latest .
+docker compose up -d
+# hoặc dùng image đã publish:
+docker run -p 7000:7000 ghcr.io/6zev/sub-sync:latest
+```
+
+Image được build và push tự động bởi `.github/workflows/docker-publish.yml` tới `ghcr.io/6zev/sub-sync` trên mỗi push tới `main`/`master` hoặc tag `v*`. Workflow chạy `npm test` trước khi build. Cần bật quyền `packages: write` cho `GITHUB_TOKEN` trong repo (Settings → Actions → General).
+
+## Debug
+
+```bash
+DEBUG_SUBSYNC=1 node src/index.js
+```
