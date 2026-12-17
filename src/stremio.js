@@ -41,7 +41,10 @@ export async function fetchTextLimited(url, headers = {}, maxBytes = 4 * 1024 * 
 }
 
 function trimSlash(url) {
-  return url.replace(/\/+$/, '');
+  return String(url)
+    .replace(/^stremio:\/\//i, 'https://')
+    .replace(/\/+$/, '')
+    .replace(/\/manifest\.json$/i, '');
 }
 
 export async function getStreams(streamAddonUrl, type, videoId) {
@@ -67,6 +70,15 @@ export async function getSubtitles(subAddonUrl, type, id, extra = '') {
     } catch { /* try next path */ }
   }
   return { subtitles: [] };
+}
+
+export function resolveSubtitleUrl(url) {
+  try {
+    const parsed = new URL(url);
+    const from = parsed.searchParams.get('from');
+    if (from && /^https?:\/\//i.test(from)) return from;
+  } catch { /* keep original */ }
+  return url;
 }
 
 export function streamUrls(streams) {

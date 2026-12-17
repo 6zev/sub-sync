@@ -2,7 +2,7 @@ import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { encodeConfig, decodeConfig, configPage, DEFAULT_CONFIG } from './config.js';
-import { getStreams, getSubtitles, streamUrls, parseExtra, fetchTextLimited } from './stremio.js';
+import { getStreams, getSubtitles, streamUrls, parseExtra, fetchTextLimited, resolveSubtitleUrl } from './stremio.js';
 import { extractEmbeddedTracks, bestReference } from './extract.js';
 import { parseSubtitle } from './parser.js';
 import { alignTimelines } from './retimer.js';
@@ -80,7 +80,7 @@ async function withTimeout(promise, ms, fallback) {
 async function findReference(cfg, type, videoId) {
   const streams = await withTimeout(getStreams(cfg.streamAddonUrl, type, videoId), 8000, { streams: [] });
   const urls = streamUrls(streams).slice(0, Math.max(1, cfg.maxStreams || 4));
-  if (!urls.length) return null;
+  if (!urls.length) return [];
   const results = await Promise.allSettled(urls.map((url) =>
     withTimeout(extractEmbeddedTracks(url, {}, { timeout: 6000, totalTimeout: 10000 }), 12000, [])));
   const tracks = results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
@@ -88,7 +88,7 @@ async function findReference(cfg, type, videoId) {
 }
 
 async function syncSubtitle(cfg, sub, references, base) {
-  const body = await fetchTextLimited(sub.url, {}, 4 * 1024 * 1024, cfg.timeoutMs || 15000);
+  const body = await fetchTextLimited(resolveSubtitleUrl(sub.url), {}, 4 * 1024 * 1024, cfg.timeoutMs || 15000);
   const parsed = parseSubtitle(body, sub.url);
   if (parsed.cues.length < 4) return sub;
   if (!references.length) {
@@ -148,8 +148,13 @@ async function handleSubtitles(req, res, cfg, type, id, extra, base) {
     findReference(cfg, type, videoId),
   ]);
   const subs = upstream.subtitles || [];
+  if (process.env.DEBUG_SUBSYNC) {
+    console.error('[subsync] request', type, id, 'extra=', extra,
+      'upstreamCount=', subs.length, 'refs=', Array.isArray(reference) ? reference.length : reference);
+  }
   const out = await Promise.all(subs.map((sub) =>
-    withTimeout(syncSubtitle(cfg, sub, reference, base), cfg.timeoutMs || 15000, sub)));
+    withTimeout(syncSubtitle(cfg, sub, reference || [], base), cfg.timeoutMs || 15000, sub)));
+  if (process.env.DEBUG_SUBSYNC) console.error('[subsync] outCount=', out.length);
   const data = { subtitles: out, cacheMaxAge: 3600 };
   resultCache.set(cacheKey, { data, ts: Date.now() });
   if (resultCache.size > 300) resultCache.delete(resultCache.keys().next().value);
@@ -201,8 +206,8 @@ const server = http.createServer(async (req, res) => {
     const cfg = decodeConfig(parts[0]);
     if (!cfg) return json(res, { error: 'invalid configuration' }, 400);
     const type = parts[2];
-    const id = parts[3];
-    const extra = parts.slice(4).join('/').replace(/\.json$/, '');
+    const id = parts[3].replace(/\.json$/i, '');
+    const extra = parts.slice(4).join('/').replace(/\.json$/i, '');
     return handleSubtitles(req, res, cfg, type, id, extra, base);
   }
 

@@ -60,7 +60,9 @@ test('end-to-end: addon returns synced subtitle URL with corrected timestamps', 
     return `${i + 1}\n${fmt(s)} --> ${fmt(e)}\nLine ${i}\n`;
   }).join('\n');
 
+  const upstreamSubPaths = [];
   const subServer = await startServer((req, res) => {
+    upstreamSubPaths.push(req.url);
     if (req.url.endsWith('.srt')) { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end(srt); return; }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ subtitles: [{ id: 'en', lang: 'en', url: `http://127.0.0.1:${subServer.address().port}/sub.srt` }] }));
@@ -68,8 +70,9 @@ test('end-to-end: addon returns synced subtitle URL with corrected timestamps', 
   t.after(() => close(subServer));
   const subAddon = `http://127.0.0.1:${subServer.address().port}`;
 
+  let upstreamStreamPath = '';
   const streamServer = await startServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    upstreamStreamPath = req.url;    res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ streams: [{ name: 'test', url: videoUrl }] }));
   });
   t.after(() => close(streamServer));
@@ -78,13 +81,16 @@ test('end-to-end: addon returns synced subtitle URL with corrected timestamps', 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections?.(); return new Promise((resolve) => server.close(resolve)); });
   const base = `http://127.0.0.1:${server.address().port}`;
-  const cfg = encodeConfig({ streamAddonUrl: streamAddon, subAddonUrl: subAddon, toleranceMs: 0, maxStreams: 2 });
+  const cfg = encodeConfig({ streamAddonUrl: `${streamAddon}/manifest.json`, subAddonUrl: `${subAddon}/manifest.json`, toleranceMs: 0, maxStreams: 2 });
 
   const manifest = await getJson(`${base}/${cfg}/manifest.json`);
   assert.equal(manifest.name, 'Sub Sync (AutoSync)');
   assert.ok(manifest.resources.some((r) => r.name === 'subtitles'));
 
   const result = await getJson(`${base}/${cfg}/subtitles/movie/tt123.json`);
+  assert.ok(upstreamSubPaths.some((p) => p.startsWith('/subtitles/movie/tt123')),
+    `bad upstream sub paths: ${upstreamSubPaths}`);
+  assert.ok(upstreamStreamPath.startsWith('/stream/movie/tt123'), `bad upstream stream path: ${upstreamStreamPath}`);
   assert.equal(result.subtitles.length, 1);
   assert.match(result.subtitles[0].url, /\/synced\//);
   const syncedBody = await fetch(result.subtitles[0].url).then((r) => r.text());

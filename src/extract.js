@@ -110,6 +110,14 @@ function findSegment(buf) {
   return found;
 }
 
+function findElement(buf, wantedId, start = 0, end = buf.length) {
+  let found = null;
+  iterateElements(buf, start, end, (id, data, dend) => {
+    if (id === wantedId) { found = { data, end: dend }; return false; }
+  });
+  return found;
+}
+
 function parseSeekHeads(buf, segmentStart, segmentEnd) {
   const seeks = [];
   iterateElements(buf, segmentStart, segmentEnd, (id, data, end) => {
@@ -209,7 +217,8 @@ async function loadMatroska(url, reader, options) {
   if (info) {
     try {
       const b = await reader.get(info.position, 65536);
-      scale = parseInfo(b, 0, b.length);
+      const el = findElement(b, ID.Info);
+      if (el) scale = parseInfo(b, el.data, el.end);
     } catch { /* ignore */ }
   } else {
     iterateElements(head, seg.data, seg.end, (id, data, end) => {
@@ -219,7 +228,8 @@ async function loadMatroska(url, reader, options) {
   if (trackSeek) {
     try {
       const b = await reader.get(trackSeek.position, 512 * 1024);
-      tracks = parseTracks(b, 0, b.length);
+      const el = findElement(b, ID.Tracks);
+      if (el) tracks = parseTracks(b, el.data, el.end);
     } catch { /* ignore */ }
   } else {
     iterateElements(head, seg.data, seg.end, (id, data, end) => {
@@ -242,13 +252,15 @@ async function loadMatroska(url, reader, options) {
     const cueSeek = seeks.find((s) => s.id === ID.Cues);
     if (cueSeek) {
       cuesBuf = await reader.get(cueSeek.position, MAX_CUES_BYTES);
-      cuesStart = 0; cuesEnd = cuesBuf.length;
+      const el = findElement(cuesBuf, ID.Cues);
+      if (el) { cuesStart = el.data; cuesEnd = el.end; }
     } else {
       const tail = await reader.get(Math.max(0, (options.size || 0) - TAIL_PROBE), TAIL_PROBE);
       const marker = Buffer.from([0x1C, 0x53, 0xBB, 0x6B]);
       const idx = tail.indexOf(marker);
       if (idx < 0) return null;
-      cuesBuf = tail; cuesStart = idx + 4; cuesEnd = tail.length;
+      const sz = readVint(tail, idx + 4, false);
+      cuesBuf = tail; cuesStart = idx + 4 + (sz ? sz.length : 0); cuesEnd = tail.length;
     }
   }
   const byTrack = parseCues(cuesBuf, cuesStart, cuesEnd, filter);
@@ -376,4 +388,4 @@ export function bestReference(tracks) {
 }
 
 export { DEFAULT_CUE_DURATION };
-export { readVint, iterateElements, findSegment, parseTracks, parseCues, parseInfo };
+export { RangeReader, readVint, readUint, iterateElements, findSegment, findElement, parseSeekHeads, parseTracks, parseCues, parseInfo, loadMatroska };
