@@ -3,14 +3,28 @@ const DEFAULT_HEADERS = {
   'Accept': '*/*',
 };
 
-export async function fetchJson(url, timeoutMs = 10000) {
-  const res = await fetch(url, {
-    headers: DEFAULT_HEADERS,
-    signal: AbortSignal.timeout(timeoutMs),
-    redirect: 'follow',
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-  return res.json();
+const jsonCache = new Map();
+
+function cacheSet(url, data) {
+  jsonCache.set(url, { data, ts: Date.now() });
+  if (jsonCache.size > 200) jsonCache.delete(jsonCache.keys().next().value);
+}
+
+export async function fetchJson(url, timeoutMs = 10000, retries = 2) {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(url, {
+      headers: DEFAULT_HEADERS,
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: 'follow',
+    });
+    if (res.status === 429 && attempt < retries) {
+      if (process.env.DEBUG_SUBSYNC) console.error('[subsync] 429, retry', attempt + 1, url);
+      await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+      continue;
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+    return res.json();
+  }
 }
 
 export async function fetchTextLimited(url, headers = {}, maxBytes = 4 * 1024 * 1024, timeoutMs = 15000) {
@@ -49,9 +63,14 @@ function trimSlash(url) {
 
 export async function getStreams(streamAddonUrl, type, videoId) {
   const url = `${trimSlash(streamAddonUrl)}/stream/${encodeURIComponent(type)}/${encodeURIComponent(videoId)}.json`;
+  const cached = jsonCache.get(url);
+  if (cached && Date.now() - cached.ts < 5 * 60 * 1000) return cached.data;
   try {
-    return await fetchJson(url);
-  } catch {
+    const data = await fetchJson(url);
+    cacheSet(url, data);
+    return data;
+  } catch (e) {
+    if (process.env.DEBUG_SUBSYNC) console.error('[subsync] getStreams failed:', e.message);
     return { streams: [] };
   }
 }
@@ -65,7 +84,9 @@ export async function getSubtitles(subAddonUrl, type, id, extra = '') {
     : [`${base}/subtitles/${typePart}/${idPart}.json`, `${base}/subtitle/${typePart}/${idPart}.json`];
   for (const url of urls) {
     try {
-      const data = await fetchJson(url);
+      const cached = jsonCache.get(url);
+      const data = cached && Date.now() - cached.ts < 60 * 1000 ? cached.data : await fetchJson(url);
+      if (!cached || Date.now() - cached.ts >= 60 * 1000) cacheSet(url, data);
       if (data && Array.isArray(data.subtitles)) return data;
     } catch { /* try next path */ }
   }
