@@ -63,9 +63,12 @@ test('end-to-end: addon returns synced subtitle URL with corrected timestamps', 
   const upstreamSubPaths = [];
   const subServer = await startServer((req, res) => {
     upstreamSubPaths.push(req.url);
-    if (req.url.endsWith('.srt')) { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end(srt); return; }
+    if (req.url === '/sub.srt') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end(srt); return; }
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ subtitles: [{ id: 'en', lang: 'en', url: `http://127.0.0.1:${subServer.address().port}/sub.srt` }] }));
+    res.end(JSON.stringify({ subtitles: [
+      { id: 'en', lang: 'en', url: `http://127.0.0.1:${subServer.address().port}/sub.srt` },
+      { id: 'broken', lang: 'en', url: `http://127.0.0.1:${subServer.address().port}/missing.srt` },
+    ] }));
   });
   t.after(() => close(subServer));
   const subAddon = `http://127.0.0.1:${subServer.address().port}`;

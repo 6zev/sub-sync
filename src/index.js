@@ -137,18 +137,22 @@ async function findReference(cfg, type, videoId, preferredUrl = null) {
   return tracks.sort((a, b) => b.cues.length - a.cues.length);
 }
 
+function plainSub(sub) {
+  return { ...sub, url: resolveSubtitleUrl(sub.url) };
+}
+
 async function syncSubtitle(cfg, sub, references, base, debug = null) {
   let body;
   try {
     body = await fetchTextLimited(resolveSubtitleUrl(sub.url), {}, 4 * 1024 * 1024, cfg.timeoutMs || 15000);
   } catch (e) {
     if (process.env.DEBUG_SUBSYNC) console.error('[subsync] subtitle download failed', sub.id, e.message);
-    return sub;
+    return plainSub(sub);
   }
   const parsed = parseSubtitle(body, sub.url);
-  if (parsed.cues.length < 4) return sub;
+  if (parsed.cues.length < 4) return plainSub(sub);
   if (!references.length) {
-    if (!cfg.fallbackOffsetMs) return sub;
+    if (!cfg.fallbackOffsetMs) return plainSub(sub);
     const offset = cfg.fallbackOffsetMs;
     const retimed = retimeSubtitle(body, parsed.format, (t) => t + offset, (t) => t + offset);
     const finalBody = retimed.body || cuesToSrt(parsed.cues.map((c) => ({
@@ -228,8 +232,11 @@ async function handleSubtitles(req, res, cfg, type, id, extra, base) {
   const debug = [];
   const out = await Promise.all(subs.map((sub) =>
     withTimeout(syncSubtitle(cfg, sub, reference || [], base, debug), cfg.timeoutMs || 15000, sub)));
-  if (process.env.DEBUG_SUBSYNC) console.error('[subsync] outCount=', out.length, JSON.stringify(debug));
-  const data = { subtitles: out, cacheMaxAge: 3600 };
+  const syncedOnly = out.filter((s) => /\/synced\//.test(s.url));
+  if (process.env.DEBUG_SUBSYNC) {
+    console.error('[subsync] outCount=', out.length, 'syncedCount=', syncedOnly.length, JSON.stringify(debug));
+  }
+  const data = { subtitles: syncedOnly, cacheMaxAge: 3600 };
   resultCache.set(cacheKey, { data, ts: Date.now() });
   if (resultCache.size > 300) resultCache.delete(resultCache.keys().next().value);
   res.writeHead(200, {

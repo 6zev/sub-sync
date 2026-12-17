@@ -46,7 +46,7 @@ GET /{cfg}/subtitles/:type/:id/:extra.json
     └── trả về subtitle object với url = /synced/:token.srt
 ```
 
-Nếu có nhiều stream/reference track, addon thử từng cái và chọn alignment có điểm cao nhất. Không tìm được match đủ tin cậy → trả nguyên subtitle gốc (hoặc áp `fallbackOffsetMs`).
+Nếu có nhiều stream/reference track, addon thử từng cái và chọn alignment có điểm cao nhất. Nếu không tìm được match đủ tin cậy, phụ đề đó bị **bỏ khỏi response** — addon chỉ trả về các phụ đề đã sync (URL `/synced/`). Nếu không có phụ đề nào sync được, response là danh sách rỗng.
 
 ## Thuật toán AutoSync đã port
 
