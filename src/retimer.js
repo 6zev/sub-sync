@@ -7,7 +7,7 @@
 const COARSE_BIN = 500;
 const FINE_BIN = 100;
 const MAX_OFFSET = 180000;
-const WIDE_MAX_OFFSET = 600000;
+const WIDE_MAX_OFFSET = 900000;
 const MAX_CUE_DURATION = 20000;
 const MAX_TIMELINE = 8 * 3600 * 1000;
 const MIN_SCALE = 0.94;
@@ -452,6 +452,8 @@ function refineTransform(reference, target, scale, intercept) {
   if (Math.abs(med) <= 500) return intercept + med;
   return intercept;
 }
+
+export { buildActivityTimeline, scoreActivityOffset, prepareUnit };
 
 export function alignTimelines(reference, target, options = {}) {
   const ref = reference.slice().sort((a, b) => a.start - b.start);

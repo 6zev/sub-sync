@@ -13,8 +13,20 @@ const HOST = process.env.HOST || '0.0.0.0';
 const VERSION = '1.0.0';
 const synced = new Map();
 const resultCache = new Map();
-const streamLinks = new Map();
 const selections = new Map();
+
+function encodeGoToken(url, type, videoId) {
+  return Buffer.from(JSON.stringify({ u: url, t: type, v: videoId }), 'utf8').toString('base64url');
+}
+
+function decodeGoToken(token) {
+  try {
+    const data = JSON.parse(Buffer.from(token, 'base64url').toString('utf8'));
+    return data && /^https?:\/\//i.test(data.u) && data.t && data.v ? data : null;
+  } catch {
+    return null;
+  }
+}
 
 function hash(s) {
   return createHash('sha256').update(s).digest('hex');
@@ -85,9 +97,7 @@ function preferredSelection(type, videoId) {
 function wrapStreams(streams, type, videoId, cfgToken, base) {
   return (streams?.streams || []).map((s) => {
     if (!s.url || !/^https?:\/\//i.test(s.url)) return s;
-    const token = hash(`${s.url}|${type}|${videoId}|${Date.now()}|${Math.random()}`).slice(0, 20);
-    streamLinks.set(token, { url: s.url, type, videoId, ts: Date.now() });
-    if (streamLinks.size > 1000) streamLinks.delete(streamLinks.keys().next().value);
+    const token = encodeGoToken(s.url, type, videoId);
     return { ...s, url: `${base}/${cfgToken}/go/${token}`, name: `${s.name || 'Stream'} ⚡ SubSync` };
   });
 }
@@ -121,7 +131,7 @@ async function findReference(cfg, type, videoId, preferredUrl = null) {
   return tracks.sort((a, b) => b.cues.length - a.cues.length);
 }
 
-async function syncSubtitle(cfg, sub, references, base) {
+async function syncSubtitle(cfg, sub, references, base, debug = null) {
   const body = await fetchTextLimited(resolveSubtitleUrl(sub.url), {}, 4 * 1024 * 1024, cfg.timeoutMs || 15000);
   const parsed = parseSubtitle(body, sub.url);
   if (parsed.cues.length < 4) return sub;
@@ -153,6 +163,8 @@ async function syncSubtitle(cfg, sub, references, base) {
       });
   }
   if (!alignment) return sub;
+  if (debug) debug.push({ id: sub.id, method: alignment.method,
+    scale: alignment.scale, intercept: alignment.intercept, maxShift: alignment.maxShiftMs });
   if (cfg.toleranceMs > 0 && alignment.maxShiftMs <= cfg.toleranceMs) return sub;
   const retimed = retimeSubtitle(body, parsed.format, alignment.mapStart, alignment.mapEnd);
   let finalBody = retimed.body;
@@ -198,13 +210,20 @@ async function handleSubtitles(req, res, cfg, type, id, extra, base) {
     console.error('[subsync] request', type, id, 'extra=', extra,
       'upstreamCount=', subs.length, 'refs=', Array.isArray(reference) ? reference.length : reference);
   }
+  const debug = [];
   const out = await Promise.all(subs.map((sub) =>
-    withTimeout(syncSubtitle(cfg, sub, reference || [], base), cfg.timeoutMs || 15000, sub)));
-  if (process.env.DEBUG_SUBSYNC) console.error('[subsync] outCount=', out.length);
+    withTimeout(syncSubtitle(cfg, sub, reference || [], base, debug), cfg.timeoutMs || 15000, sub)));
+  if (process.env.DEBUG_SUBSYNC) console.error('[subsync] outCount=', out.length, JSON.stringify(debug));
   const data = { subtitles: out, cacheMaxAge: 3600 };
   resultCache.set(cacheKey, { data, ts: Date.now() });
   if (resultCache.size > 300) resultCache.delete(resultCache.keys().next().value);
-  json(res, data);
+  res.writeHead(200, {
+    'Access-Control-Allow-Origin': '*',
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'public, max-age=300',
+    'X-SubSync-Info': encodeURIComponent(JSON.stringify(debug)),
+  });
+  res.end(JSON.stringify(data));
 }
 
 const server = http.createServer(async (req, res) => {
@@ -251,11 +270,10 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (parts.length >= 3 && parts[1] === 'go') {
-    const token = parts[2].replace(/\.json$/i, '');
-    const link = streamLinks.get(token);
-    if (!link) return cors(res, 404, 'Not found', 'text/plain');
-    rememberSelection(link.type, link.videoId, link.url);
-    res.writeHead(302, { Location: link.url, 'Access-Control-Allow-Origin': '*' });
+    const data = decodeGoToken(parts[2].replace(/\.json$/i, ''));
+    if (!data) return cors(res, 404, 'Not found', 'text/plain');
+    rememberSelection(data.t, data.v, data.u);
+    res.writeHead(302, { Location: data.u, 'Access-Control-Allow-Origin': '*' });
     return res.end();
   }
 

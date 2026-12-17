@@ -91,6 +91,8 @@ test('end-to-end: addon returns synced subtitle URL with corrected timestamps', 
   const wrapped = await getJson(`${base}/${cfg}/stream/movie/tt123.json`);
   assert.equal(wrapped.streams.length, 1);
   assert.match(wrapped.streams[0].url, /\/go\//);
+  const goToken = wrapped.streams[0].url.split('/go/')[1];
+  assert.equal(JSON.parse(Buffer.from(goToken, 'base64url').toString()).u, videoUrl);
   const redirect = await fetch(wrapped.streams[0].url, { redirect: 'manual' });
   assert.equal(redirect.status, 302);
   assert.equal(redirect.headers.get('location'), videoUrl);

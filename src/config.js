@@ -132,7 +132,7 @@ ${reconfigure ? `<div class="notice">Bạn đang chỉnh sửa cấu hình đã 
 <div class="field"><label for="torrentBridgeUrl">Torrent bridge URL</label><input id="torrentBridgeUrl" name="torrentBridgeUrl" type="text" value="${esc(cfg.torrentBridgeUrl)}"><small>Map <code>{infoHash}</code>/<code>{fileIdx}</code> thành http:// để đọc torrent. Mặc định là Stremio local server (chỉ hoạt động khi addon chạy cùng máy với Stremio). Để trống để tắt.</small></div>
 </div><div class="toggles">
 ${toggle('thorough', 'Tìm kiếm kỹ', 'Thử mọi reference thay vì dừng ở match đầu tiên đủ tốt.', cfg.thorough)}
-${toggle('wide', 'Tìm offset ±10 phút', 'Mở rộng vùng tìm offset (mặc định ±3 phút).', cfg.wide)}
+${toggle('wide', 'Tìm offset ±15 phút', 'Mở rộng vùng tìm offset (mặc định ±3 phút).', cfg.wide)}
 ${toggle('localAnchor', 'Căn chỉnh từng dòng', 'Khớp từng câu với phụ đề nhúng (có thể chậm hơn).', cfg.localAnchor)}
 </div></section>
 <div class="actions"><button type="submit" class="primary">Tạo liên kết cài đặt →</button></div></form>
