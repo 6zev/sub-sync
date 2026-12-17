@@ -171,13 +171,16 @@ async function syncSubtitle(cfg, sub, references, base, debug = null) {
   if (!alignment) return sub;
   if (debug) debug.push({ id: sub.id, method: alignment.method,
     scale: alignment.scale, intercept: alignment.intercept, maxShift: alignment.maxShiftMs });
-  if (cfg.toleranceMs > 0 && alignment.maxShiftMs <= cfg.toleranceMs) return sub;
-  const retimed = retimeSubtitle(body, parsed.format, alignment.mapStart, alignment.mapEnd);
+  const manual = cfg.fallbackOffsetMs || 0;
+  if (!manual && cfg.toleranceMs > 0 && alignment.maxShiftMs <= cfg.toleranceMs) return sub;
+  const mapStart = (t) => alignment.mapStart(t) + manual;
+  const mapEnd = (t) => alignment.mapEnd(t) + manual;
+  const retimed = retimeSubtitle(body, parsed.format, mapStart, mapEnd);
   let finalBody = retimed.body;
   let ext = retimed.format;
   if (!finalBody) {
     finalBody = cuesToSrt(parsed.cues.map((c) => ({
-      start: alignment.mapStart(c.start), end: alignment.mapEnd(c.end), text: c.text,
+      start: mapStart(c.start), end: mapEnd(c.end), text: c.text,
     })));
     ext = 'srt';
   }
