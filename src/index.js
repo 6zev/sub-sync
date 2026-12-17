@@ -13,6 +13,8 @@ const HOST = process.env.HOST || '0.0.0.0';
 const VERSION = '1.0.0';
 const synced = new Map();
 const resultCache = new Map();
+const streamLinks = new Map();
+const selections = new Map();
 
 function hash(s) {
   return createHash('sha256').update(s).digest('hex');
@@ -47,7 +49,10 @@ function manifest(cfg) {
     name: 'Sub Sync (AutoSync)',
     description: 'Auto-syncs addon subtitles to the timing of the embedded subtitles in the played video.',
     types: ['movie', 'series', 'channel', 'tv'],
-    resources: [{ name: 'subtitles', types: ['movie', 'series', 'channel', 'tv'] }],
+    resources: [
+      { name: 'stream', types: ['movie', 'series', 'channel', 'tv'] },
+      { name: 'subtitles', types: ['movie', 'series', 'channel', 'tv'] },
+    ],
     catalogs: [],
     behaviorHints: { configurable: true, configurationRequired: !cfg },
   };
@@ -61,6 +66,30 @@ function storeSynced(body, ext, base) {
     if (oldest) synced.delete(oldest[0]);
   }
   return `${base}/synced/${token}.${ext}`;
+}
+
+function selectionKey(type, videoId) {
+  return `${type}|${videoId}`;
+}
+
+function rememberSelection(type, videoId, url) {
+  selections.set(selectionKey(type, videoId), { url, ts: Date.now() });
+  if (selections.size > 500) selections.delete(selections.keys().next().value);
+}
+
+function preferredSelection(type, videoId) {
+  const item = selections.get(selectionKey(type, videoId));
+  return item && Date.now() - item.ts < 30 * 60 * 1000 ? item.url : null;
+}
+
+function wrapStreams(streams, type, videoId, cfgToken, base) {
+  return (streams?.streams || []).map((s) => {
+    if (!s.url || !/^https?:\/\//i.test(s.url)) return s;
+    const token = hash(`${s.url}|${type}|${videoId}|${Date.now()}|${Math.random()}`).slice(0, 20);
+    streamLinks.set(token, { url: s.url, type, videoId, ts: Date.now() });
+    if (streamLinks.size > 1000) streamLinks.delete(streamLinks.keys().next().value);
+    return { ...s, url: `${base}/${cfgToken}/go/${token}`, name: `${s.name || 'Stream'} ⚡ SubSync` };
+  });
 }
 
 async function withTimeout(promise, ms, fallback) {
@@ -77,13 +106,14 @@ async function withTimeout(promise, ms, fallback) {
   }
 }
 
-async function findReference(cfg, type, videoId) {
+async function findReference(cfg, type, videoId, preferredUrl = null) {
   const lists = await Promise.all((cfg.streamAddonUrls || []).map((addon) =>
     withTimeout(getStreams(addon, type, videoId), 8000, { streams: [] })));
   const seen = new Set();
   const all = lists.flatMap((l) => candidateStreamUrls(l, cfg.torrentBridgeUrl))
     .filter((u) => { if (seen.has(u)) return false; seen.add(u); return true; });
-  const urls = all.slice(0, Math.max(1, cfg.maxStreams || 4));
+  const ordered = preferredUrl ? [preferredUrl, ...all.filter((u) => u !== preferredUrl)] : all;
+  const urls = ordered.slice(0, Math.max(1, cfg.maxStreams || 4));
   if (!urls.length) return [];
   const results = await Promise.allSettled(urls.map((url) =>
     withTimeout(extractEmbeddedTracks(url, {}, { timeout: 6000, totalTimeout: 10000 }), 12000, [])));
@@ -161,7 +191,7 @@ async function handleSubtitles(req, res, cfg, type, id, extra, base) {
           }),
         };
       }),
-    findReference(cfg, type, videoId),
+    findReference(cfg, type, videoId, preferredSelection(type, videoId)),
   ]);
   const subs = upstream.subtitles || [];
   if (process.env.DEBUG_SUBSYNC) {
@@ -218,6 +248,33 @@ const server = http.createServer(async (req, res) => {
     const cfg = decodeConfig(parts[0]);
     if (!cfg) return json(res, { error: 'invalid configuration' }, 400);
     return json(res, manifest(cfg));
+  }
+
+  if (parts.length >= 3 && parts[1] === 'go') {
+    const token = parts[2].replace(/\.json$/i, '');
+    const link = streamLinks.get(token);
+    if (!link) return cors(res, 404, 'Not found', 'text/plain');
+    rememberSelection(link.type, link.videoId, link.url);
+    res.writeHead(302, { Location: link.url, 'Access-Control-Allow-Origin': '*' });
+    return res.end();
+  }
+
+  if (parts.length >= 4 && parts[1] === 'stream') {
+    const cfg = decodeConfig(parts[0]);
+    if (!cfg) return json(res, { error: 'invalid configuration' }, 400);
+    const type = parts[2];
+    const videoId = parts[3].replace(/\.json$/i, '');
+    const lists = await Promise.all((cfg.streamAddonUrls || []).map((addon) =>
+      withTimeout(getStreams(addon, type, videoId), 8000, { streams: [] })));
+    if (process.env.DEBUG_SUBSYNC) console.error('[subsync] stream route', type, videoId, JSON.stringify(lists).slice(0, 300));
+    const seen = new Set();
+    const streams = lists.flatMap((l) => l.streams || []).filter((s) => {
+      const key = s.url || `${s.infoHash || ''}:${s.fileIdx ?? 0}`;
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    return json(res, { streams: wrapStreams({ streams }, type, videoId, parts[0], base) });
   }
 
   if ((parts.length >= 2 && parts[0] === 'synced') ||

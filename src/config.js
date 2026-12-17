@@ -119,7 +119,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:28px}
 <header class="hero"><div class="brand"><div class="logo">S↔</div><div><h1>Sub Sync</h1><p>Phụ đề addon được căn chỉnh theo timing của video bạn phát</p></div></div><span class="pill">Stremio addon</span></header>
 ${reconfigure ? `<div class="notice">Bạn đang chỉnh sửa cấu hình đã cài đặt. Lưu lại để tạo liên kết mới, hoặc <a href="${esc(publicUrl)}/configure" style="color:#fff">đặt lại từ đầu</a>.</div>` : ''}
 <form id="cfg" action="${esc(action)}" method="get">
-<section class="card"><div class="card-head"><span class="num">1</span><div><h2>Nguồn stream</h2><p>Một hoặc nhiều addon cung cấp link video. Addon sẽ đọc timing phụ đề nhúng từ các stream này làm mốc căn chỉnh.</p></div></div>
+<section class="card"><div class="card-head"><span class="num">1</span><div><h2>Nguồn stream</h2><p>Một hoặc nhiều addon cung cấp link video. Addon trả lại stream dạng wrapper (tên có <strong>⚡ SubSync</strong>) — hãy chọn stream đó trong Stremio để addon biết chính xác video bạn play. Video vẫn tải trực tiếp từ nguồn, chỉ đi qua một redirect nhẹ.</p></div></div>
 <div id="streamList" class="rows"></div><button type="button" class="add" data-add="stream">+ Thêm nguồn stream</button></section>
 <section class="card"><div class="card-head"><span class="num">2</span><div><h2>Nguồn phụ đề</h2><p>Một hoặc nhiều addon cung cấp phụ đề cần đồng bộ. Mọi phụ đề tìm được sẽ được thử căn chỉnh.</p></div></div>
 <div id="subList" class="rows"></div><button type="button" class="add" data-add="sub">+ Thêm nguồn phụ đề</button></section>

@@ -22,6 +22,12 @@ Bấm **Tạo liên kết cài đặt** → trang kết quả hiện URL manifes
 
 File cài đặt vẫn là URL dạng `/{base64-config}/manifest.json`; copy URL này vào Stremio → Addons → Install From URL.
 
+## Stream wrapper (không proxy video)
+
+Addon cũng khai báo resource `stream`: khi Stremio hỏi stream, addon lấy stream từ các nguồn đã cấu hình và trả về link dạng `/{config}/go/:token` với tên có hậu tố `⚡ SubSync`. Khi user chọn stream, link này chỉ **302 redirect** tới URL gốc — video vẫn tải trực tiếp từ nguồn, không đi qua addon. Nhờ đó addon ghi nhận đúng stream user đang play và ưu tiên stream đó làm reference khi đồng bộ phụ đề (ưu tiên trong 30 phút; hết hạn thì thử các stream khác).
+
+Để tính năng này hoạt động, hãy chọn stream có tên `⚡ SubSync` trong danh sách Stremio. Stream torrent (`infoHash`/`fileIdx`) không có `url` nên không wrap được; vẫn cần `torrentBridgeUrl`. Không chọn stream SubSync → addon rơi về cơ chế cũ: thử lần lượt các stream từ addon.
+
 ## Kiến trúc và luồng hoạt động
 
 Stremio **không bao giờ truyền URL stream đang phát cho subtitle addon**. Request `/subtitles/:type/:id/:extra.json` chỉ có `type`, `id` (= videoId, ví dụ `tt1254207` hoặc `tt0898266:9:17`) và `extra` (`videoHash`, `videoSize`, `filename`). Vì vậy addon tự truy vấn stream addon để lấy các stream URL rồi dùng chính chúng làm nguồn tham chiếu:

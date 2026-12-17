@@ -86,6 +86,14 @@ test('end-to-end: addon returns synced subtitle URL with corrected timestamps', 
   const manifest = await getJson(`${base}/${cfg}/manifest.json`);
   assert.equal(manifest.name, 'Sub Sync (AutoSync)');
   assert.ok(manifest.resources.some((r) => r.name === 'subtitles'));
+  assert.ok(manifest.resources.some((r) => r.name === 'stream'));
+
+  const wrapped = await getJson(`${base}/${cfg}/stream/movie/tt123.json`);
+  assert.equal(wrapped.streams.length, 1);
+  assert.match(wrapped.streams[0].url, /\/go\//);
+  const redirect = await fetch(wrapped.streams[0].url, { redirect: 'manual' });
+  assert.equal(redirect.status, 302);
+  assert.equal(redirect.headers.get('location'), videoUrl);
 
   const result = await getJson(`${base}/${cfg}/subtitles/movie/tt123.json`);
   assert.ok(upstreamSubPaths.some((p) => p.startsWith('/subtitles/movie/tt123')),
