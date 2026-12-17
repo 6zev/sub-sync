@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { encodeConfig, decodeConfig, configPage, DEFAULT_CONFIG } from './config.js';
+import { encodeConfig, decodeConfig, configPage, installPage, DEFAULT_CONFIG } from './config.js';
 import { getStreams, getSubtitles, streamUrls, parseExtra, fetchTextLimited, resolveSubtitleUrl } from './stremio.js';
 import { extractEmbeddedTracks, bestReference } from './extract.js';
 import { parseSubtitle } from './parser.js';
@@ -78,8 +78,15 @@ async function withTimeout(promise, ms, fallback) {
 }
 
 async function findReference(cfg, type, videoId) {
-  const streams = await withTimeout(getStreams(cfg.streamAddonUrl, type, videoId), 8000, { streams: [] });
-  const urls = streamUrls(streams).slice(0, Math.max(1, cfg.maxStreams || 4));
+  const lists = await Promise.all((cfg.streamAddonUrls || []).map((addon) =>
+    withTimeout(getStreams(addon, type, videoId), 8000, { streams: [] })));
+  const seen = new Set();
+  const all = lists.flatMap((l) => streamUrls(l)).filter((u) => {
+    if (seen.has(u)) return false;
+    seen.add(u);
+    return true;
+  });
+  const urls = all.slice(0, Math.max(1, cfg.maxStreams || 4));
   if (!urls.length) return [];
   const results = await Promise.allSettled(urls.map((url) =>
     withTimeout(extractEmbeddedTracks(url, {}, { timeout: 6000, totalTimeout: 10000 }), 12000, [])));
@@ -144,7 +151,19 @@ async function handleSubtitles(req, res, cfg, type, id, extra, base) {
   const extraObj = parseExtra(extra);
   const videoId = extraObj.videoID || id;
   const [upstream, reference] = await Promise.all([
-    withTimeout(getSubtitles(cfg.subAddonUrl, type, id, extra), 12000, { subtitles: [] }),
+    Promise.all((cfg.subAddonUrls || []).map((addon) =>
+      withTimeout(getSubtitles(addon, type, id, extra), 12000, { subtitles: [] })))
+      .then((lists) => {
+        const seen = new Set();
+        return {
+          subtitles: lists.flatMap((l) => l.subtitles || []).filter((s) => {
+            const key = s.id || s.url;
+            if (!key || seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          }),
+        };
+      }),
     findReference(cfg, type, videoId),
   ]);
   const subs = upstream.subtitles || [];
@@ -168,24 +187,34 @@ const server = http.createServer(async (req, res) => {
   const base = publicBase(req);
 
   if (path === '/health') return json(res, { ok: true, version: VERSION });
-  if (path === '/' || path === '/configure') return cors(res, 200, configPage(base), 'text/html');
+  if (path === '/' || path === '/configure') {
+    const cfg = decodeConfig(url.searchParams.get('config')) || DEFAULT_CONFIG;
+    return cors(res, 200, configPage(base, cfg, !!url.searchParams.get('config')), 'text/html');
+  }
   if (path === '/install') {
     const cfg = {
-      streamAddonUrl: url.searchParams.get('streamAddonUrl'),
-      subAddonUrl: url.searchParams.get('subAddonUrl'),
-      toleranceMs: Number(url.searchParams.get('toleranceMs') ?? 300),
+      streamAddonUrls: url.searchParams.getAll('streamAddonUrls'),
+      subAddonUrls: url.searchParams.getAll('subAddonUrls'),
+      toleranceMs: Number(url.searchParams.get('toleranceMs') ?? 0),
       thorough: url.searchParams.get('thorough') === 'on',
       wide: url.searchParams.get('wide') === 'on',
       localAnchor: url.searchParams.get('localAnchor') === 'on',
       fallbackOffsetMs: Number(url.searchParams.get('fallbackOffsetMs') || 0),
+      maxStreams: Number(url.searchParams.get('maxStreams') || 4),
+      timeoutMs: Number(url.searchParams.get('timeoutMs') || 15000),
     };
     const token = encodeConfig(cfg);
-    res.writeHead(302, { Location: `/${token}/manifest.json`, 'Access-Control-Allow-Origin': '*' });
-    return res.end();
+    return cors(res, 200, installPage(base, token), 'text/html');
   }
 
   const parts = path.split('/').filter(Boolean);
   if (parts.length === 1 && parts[0] === 'manifest.json') return json(res, manifest(null));
+
+  if (parts.length >= 2 && parts[1] === 'configure') {
+    const cfg = decodeConfig(parts[0]);
+    if (!cfg) return json(res, { error: 'invalid configuration' }, 400);
+    return cors(res, 200, configPage(base, cfg, true), 'text/html');
+  }
 
   if (parts.length >= 2 && parts[1] === 'manifest.json') {
     const cfg = decodeConfig(parts[0]);

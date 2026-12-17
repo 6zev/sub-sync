@@ -81,7 +81,7 @@ test('end-to-end: addon returns synced subtitle URL with corrected timestamps', 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections?.(); return new Promise((resolve) => server.close(resolve)); });
   const base = `http://127.0.0.1:${server.address().port}`;
-  const cfg = encodeConfig({ streamAddonUrl: `${streamAddon}/manifest.json`, subAddonUrl: `${subAddon}/manifest.json`, toleranceMs: 0, maxStreams: 2 });
+  const cfg = encodeConfig({ streamAddonUrls: [`${streamAddon}/manifest.json`], subAddonUrls: [`${subAddon}/manifest.json`], toleranceMs: 0, maxStreams: 2 });
 
   const manifest = await getJson(`${base}/${cfg}/manifest.json`);
   assert.equal(manifest.name, 'Sub Sync (AutoSync)');

@@ -14,15 +14,13 @@ Không cần dependency, không cần ffmpeg. Node.js >= 18.
 
 Mở `http://localhost:7000` (hoặc `/configure`) để nhập:
 
-- **Stream addon manifest URL** — addon cung cấp stream video.
-- **Subtitle addon manifest URL** — addon cung cấp phụ đề cần sync.
-- **Tolerance (ms)** — mặc định `300`; hiệu chỉnh nhỏ hơn giá trị này giữ nguyên timing gốc. Đặt `0` để luôn áp dụng.
-- **Thorough search** — thử tất cả reference track; tắt thì dừng ở match đầu tiên đủ tốt.
-- **Search ±10 min offsets** — mở rộng vùng tìm offset (mặc định ±180s).
-- **Local per-line anchoring** — căn chỉnh từng dòng theo reference.
-- **Fallback offset (ms)** — offset cố định khi không tìm được reference; `0` = giữ nguyên phụ đề.
+- **Nguồn stream** và **Nguồn phụ đề**: mỗi nhóm có thể thêm **nhiều manifest URL** (nút “+ Thêm…”, nút × để xoá). Stream từ mọi addon được gom lại (loại trùng URL) làm reference; phụ đề từ mọi addon cũng được gom lại (loại trùng id).
+- **Dung sai (ms)** — mặc định **`0`** (luôn áp dụng hiệu chỉnh). Giá trị >0 giữ timing gốc khi sai số nhỏ hơn ngưỡng.
+- Các tuỳ chọn khác: tìm kiếm kỹ, offset ±10 phút, căn chỉnh từng dòng, số stream tối đa, offset dự phòng, timeout.
 
-Nút **Install addon** trả về URL dạng `/{base64-config}/manifest.json`; copy URL này vào Stremio → Addons → Install From URL.
+Bấm **Tạo liên kết cài đặt** → trang kết quả hiện URL manifest, nút Copy, liên kết `stremio://` và nút **Chỉnh sửa cấu hình này**. Reconfigure hoạt động qua `/{config}/configure` hoặc `/configure?config={base64}`; form được điền sẵn config cũ. Config cũ dạng đơn (`streamAddonUrl`/`subAddonUrl`) vẫn đọc được và tự chuyển thành mảng.
+
+File cài đặt vẫn là URL dạng `/{base64-config}/manifest.json`; copy URL này vào Stremio → Addons → Install From URL.
 
 ## Kiến trúc và luồng hoạt động
 
