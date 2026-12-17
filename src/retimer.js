@@ -17,6 +17,7 @@ const TIE_SPREAD = 3000;
 const FINE_RADIUS = 750;
 const START_TOL = 200;
 const DISTINCT_TRANSFORM = 3000;
+const MARGIN_DISTINCT_MS = 60000;
 const MIN_SCORE = 0.55;
 const MIN_MARGIN = 0.02;
 const SMALL_LIMIT = 8;
@@ -314,7 +315,7 @@ function discoverAlignment(refCues, tgtCues, refUnit, tgtUnit, maxOffset = MAX_O
       if (si === scales.indexOf(best.scale) && i === best.offsetIndex) continue;
       const intercept = (entry.firstOffset + i) * COARSE_BIN;
       const diff = Math.max(Math.abs(best.intercept - intercept), Math.abs(bestEndPos - (targetEnd * scales[si] + intercept)));
-      if (diff >= DISTINCT_TRANSFORM && (!hasSecond || score > second)) { second = score; hasSecond = true; }
+      if (diff >= MARGIN_DISTINCT_MS && (!hasSecond || score > second)) { second = score; hasSecond = true; }
     }
   }
   const margin = best.score - (hasSecond ? second : 0);
@@ -355,7 +356,7 @@ function findDelayOnly(refUnit, tgtUnit, targetSize, evidence, strict = true) {
   const scores = evidence.scores;
   const bestIndex = evidence.bestIndex;
   const bestCoarse = { intercept: (first + bestIndex) * COARSE_BIN, score: evidence.bestScore };
-  const distinctBins = Math.ceil(DISTINCT_TRANSFORM / COARSE_BIN);
+  const distinctBins = Math.ceil(MARGIN_DISTINCT_MS / COARSE_BIN);
   let second = 0, hasSecond = false;
   for (let i = 0; i < scores.length; i++) {
     if (Math.abs(i - bestIndex) < distinctBins) continue;
@@ -449,7 +450,7 @@ function refineTransform(reference, target, scale, intercept) {
   }
   if (residuals.length < 8) return intercept;
   const med = median(residuals);
-  if (Math.abs(med) <= 500) return intercept + med;
+  if (Math.abs(med) <= 1500) return intercept + med;
   return intercept;
 }
 

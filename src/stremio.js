@@ -27,30 +27,39 @@ export async function fetchJson(url, timeoutMs = 10000, retries = 2) {
   }
 }
 
-export async function fetchTextLimited(url, headers = {}, maxBytes = 4 * 1024 * 1024, timeoutMs = 15000) {
-  const res = await fetch(url, {
-    headers: { ...DEFAULT_HEADERS, ...headers },
-    signal: AbortSignal.timeout(timeoutMs),
-    redirect: 'follow',
-  });
-  if (res.status === 429) {
-    await new Promise((r) => setTimeout(r, 900));
-    return fetchTextLimited(url, headers, maxBytes, timeoutMs);
-  }
-  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > maxBytes) throw new Error('subtitle response too large');
-  const contentType = res.headers.get('content-type') || '';
-  let charset = /charset=([^;]+)/i.exec(contentType)?.[1]?.trim();
-  if (!charset) {
-    if (buf[0] === 0xFF && buf[1] === 0xFE) charset = 'utf16le';
-    else if (buf[0] === 0xEF && buf[1] === 0xBB && buf[2] === 0xBF) charset = 'utf8';
-    else charset = 'utf8';
-  }
-  try {
-    return new TextDecoder(charset, { fatal: false }).decode(buf);
-  } catch {
-    return buf.toString('utf8');
+export async function fetchTextLimited(url, headers = {}, maxBytes = 4 * 1024 * 1024, timeoutMs = 15000, retries = 2) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: { ...DEFAULT_HEADERS, ...headers },
+        signal: AbortSignal.timeout(timeoutMs),
+        redirect: 'follow',
+      });
+      if ((res.status === 429 || res.status >= 500) && attempt < retries) {
+        if (process.env.DEBUG_SUBSYNC) console.error('[subsync] subtitle retry', res.status, attempt + 1, url);
+        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+        continue;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length > maxBytes) throw new Error('subtitle response too large');
+      const contentType = res.headers.get('content-type') || '';
+      let charset = /charset=([^;]+)/i.exec(contentType)?.[1]?.trim();
+      if (!charset) {
+        if (buf[0] === 0xFF && buf[1] === 0xFE) charset = 'utf16le';
+        else if (buf[0] === 0xEF && buf[1] === 0xBB && buf[2] === 0xBF) charset = 'utf8';
+        else charset = 'utf8';
+      }
+      try {
+        return new TextDecoder(charset, { fatal: false }).decode(buf);
+      } catch {
+        return buf.toString('utf8');
+      }
+    } catch (e) {
+      if (attempt >= retries) throw e;
+      if (process.env.DEBUG_SUBSYNC) console.error('[subsync] subtitle fetch error, retry', attempt + 1, e.message);
+      await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+    }
   }
 }
 

@@ -132,7 +132,13 @@ async function findReference(cfg, type, videoId, preferredUrl = null) {
 }
 
 async function syncSubtitle(cfg, sub, references, base, debug = null) {
-  const body = await fetchTextLimited(resolveSubtitleUrl(sub.url), {}, 4 * 1024 * 1024, cfg.timeoutMs || 15000);
+  let body;
+  try {
+    body = await fetchTextLimited(resolveSubtitleUrl(sub.url), {}, 4 * 1024 * 1024, cfg.timeoutMs || 15000);
+  } catch (e) {
+    if (process.env.DEBUG_SUBSYNC) console.error('[subsync] subtitle download failed', sub.id, e.message);
+    return sub;
+  }
   const parsed = parseSubtitle(body, sub.url);
   if (parsed.cues.length < 4) return sub;
   if (!references.length) {
