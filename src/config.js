@@ -8,6 +8,7 @@ export const DEFAULT_CONFIG = {
   maxStreams: 4,
   fallbackOffsetMs: 0,
   timeoutMs: 15000,
+  torrentBridgeUrl: 'http://127.0.0.1:11470/{infoHash}/{fileIdx}',
 };
 
 function cleanUrls(value) {
@@ -36,6 +37,9 @@ function normalizeConfig(cfg) {
   merged.thorough = merged.thorough !== false;
   merged.wide = !!merged.wide;
   merged.localAnchor = merged.localAnchor !== false;
+  merged.torrentBridgeUrl = typeof merged.torrentBridgeUrl === 'string'
+    ? merged.torrentBridgeUrl.trim()
+    : DEFAULT_CONFIG.torrentBridgeUrl;
   return merged;
 }
 
@@ -125,6 +129,7 @@ ${reconfigure ? `<div class="notice">Bạn đang chỉnh sửa cấu hình đã 
 <div class="field"><label for="maxStreams">Số stream tối đa</label><input id="maxStreams" name="maxStreams" type="number" min="1" max="12" value="${esc(cfg.maxStreams)}"><small>Số stream đầu tiên được dùng làm reference.</small></div>
 <div class="field"><label for="fallbackOffsetMs">Offset dự phòng (ms)</label><input id="fallbackOffsetMs" name="fallbackOffsetMs" type="number" value="${esc(cfg.fallbackOffsetMs)}"><small>Áp dụng khi không tìm được phụ đề nhúng. 0 = giữ nguyên.</small></div>
 <div class="field"><label for="timeoutMs">Timeout (ms)</label><input id="timeoutMs" name="timeoutMs" type="number" min="1000" max="60000" value="${esc(cfg.timeoutMs)}"><small>Thời gian chờ tải mỗi phụ đề.</small></div>
+<div class="field"><label for="torrentBridgeUrl">Torrent bridge URL</label><input id="torrentBridgeUrl" name="torrentBridgeUrl" type="text" value="${esc(cfg.torrentBridgeUrl)}"><small>Map <code>{infoHash}</code>/<code>{fileIdx}</code> thành http:// để đọc torrent. Mặc định là Stremio local server (chỉ hoạt động khi addon chạy cùng máy với Stremio). Để trống để tắt.</small></div>
 </div><div class="toggles">
 ${toggle('thorough', 'Tìm kiếm kỹ', 'Thử mọi reference thay vì dừng ở match đầu tiên đủ tốt.', cfg.thorough)}
 ${toggle('wide', 'Tìm offset ±10 phút', 'Mở rộng vùng tìm offset (mặc định ±3 phút).', cfg.wide)}

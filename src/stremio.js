@@ -87,6 +87,26 @@ export function streamUrls(streams) {
     .filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u));
 }
 
+export function candidateStreamUrls(streams, bridgeTemplate = '') {
+  const out = [];
+  const seen = new Set();
+  const add = (u) => {
+    if (typeof u === 'string' && /^https?:\/\//i.test(u) && !seen.has(u)) {
+      seen.add(u);
+      out.push(u);
+    }
+  };
+  for (const s of streams?.streams || []) {
+    add(s.url);
+    if (s.infoHash && bridgeTemplate) {
+      add(String(bridgeTemplate)
+        .replace(/\{infoHash\}/gi, encodeURIComponent(s.infoHash))
+        .replace(/\{fileIdx\}/gi, encodeURIComponent(String(s.fileIdx ?? 0))));
+    }
+  }
+  return out;
+}
+
 export function parseExtra(extra) {
   if (!extra) return {};
   const raw = decodeURIComponent(extra);

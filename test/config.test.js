@@ -4,8 +4,23 @@ import { DEFAULT_CONFIG, encodeConfig, decodeConfig, configPage, installPage } f
 
 test('defaults: tolerance 0 and empty source arrays', () => {
   assert.equal(DEFAULT_CONFIG.toleranceMs, 0);
+  assert.match(DEFAULT_CONFIG.torrentBridgeUrl, /\{infoHash\}/);
   assert.deepEqual(DEFAULT_CONFIG.streamAddonUrls, []);
   assert.deepEqual(DEFAULT_CONFIG.subAddonUrls, []);
+});
+
+test('torrent bridge template survives encode/decode and can be disabled', () => {
+  const cfg = decodeConfig(encodeConfig({
+    streamAddonUrls: ['https://a.test/manifest.json'],
+    subAddonUrls: ['https://s.test/manifest.json'],
+    torrentBridgeUrl: 'http://bridge.test/{infoHash}/{fileIdx}',
+  }));
+  assert.equal(cfg.torrentBridgeUrl, 'http://bridge.test/{infoHash}/{fileIdx}');
+  assert.equal(decodeConfig(encodeConfig({
+    streamAddonUrls: ['https://a.test/manifest.json'],
+    subAddonUrls: ['https://s.test/manifest.json'],
+    torrentBridgeUrl: '',
+  })).torrentBridgeUrl, '');
 });
 
 test('encode/decode preserves multiple sources, dedupes and trims', () => {

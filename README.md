@@ -67,7 +67,7 @@ Nguồn Kotlin gốc (NuvioMobile, `composeApp/src/commonMain/kotlin/com/nuvio/a
 ## Giới hạn
 
 - Chỉ đọc **text-based** embedded subtitle timing (MKV Cues / MP4 `tx3g`/`wvtt`). PGS/DVD subtitle (bitmap) cho timing qua Cues nhưng nội dung text không đọc được — không sao vì thuật toán chỉ cần timing.
-- Stream addon phải trả stream có `url` http(s) và server hỗ trợ HTTP Range. Magnet/infoHash không xử lý được.
+- Stream addon trả `url` http(s) thì đọc trực tiếp. Stream torrent (`infoHash` + `fileIdx`, ví dụ Torrentio không debrid) được map qua **Torrent bridge URL** trong UI: `http://127.0.0.1:11470/{infoHash}/{fileIdx}` là Stremio local server, chỉ hoạt động khi addon chạy cùng máy với Stremio. Với addon host từ xa, hãy trỏ bridge tới một resolver/proxy torrent có hỗ trợ HTTP Range, hoặc dùng addon Torrentio đã cấu hình debrid (trả `url`). Để trống field này để tắt torrent.
 - Không port audio-based sync (sherpa-onnx ASR) vì đây là cơ chế on-device; dùng embedded reference là đủ cho trường hợp thông thường.
 - Reference timing từ MKV Cues là ước lượng (`DEFAULT_CUE_DURATION=5s`, `MAX_INTER=4s`, `LAST=2s`) nên độ chính xác cuối cùng phụ thuộc vào chất lượng index.
 

@@ -2,7 +2,7 @@ import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { encodeConfig, decodeConfig, configPage, installPage, DEFAULT_CONFIG } from './config.js';
-import { getStreams, getSubtitles, streamUrls, parseExtra, fetchTextLimited, resolveSubtitleUrl } from './stremio.js';
+import { getStreams, getSubtitles, candidateStreamUrls, parseExtra, fetchTextLimited, resolveSubtitleUrl } from './stremio.js';
 import { extractEmbeddedTracks, bestReference } from './extract.js';
 import { parseSubtitle } from './parser.js';
 import { alignTimelines } from './retimer.js';
@@ -81,11 +81,8 @@ async function findReference(cfg, type, videoId) {
   const lists = await Promise.all((cfg.streamAddonUrls || []).map((addon) =>
     withTimeout(getStreams(addon, type, videoId), 8000, { streams: [] })));
   const seen = new Set();
-  const all = lists.flatMap((l) => streamUrls(l)).filter((u) => {
-    if (seen.has(u)) return false;
-    seen.add(u);
-    return true;
-  });
+  const all = lists.flatMap((l) => candidateStreamUrls(l, cfg.torrentBridgeUrl))
+    .filter((u) => { if (seen.has(u)) return false; seen.add(u); return true; });
   const urls = all.slice(0, Math.max(1, cfg.maxStreams || 4));
   if (!urls.length) return [];
   const results = await Promise.allSettled(urls.map((url) =>
@@ -202,6 +199,7 @@ const server = http.createServer(async (req, res) => {
       fallbackOffsetMs: Number(url.searchParams.get('fallbackOffsetMs') || 0),
       maxStreams: Number(url.searchParams.get('maxStreams') || 4),
       timeoutMs: Number(url.searchParams.get('timeoutMs') || 15000),
+      torrentBridgeUrl: url.searchParams.get('torrentBridgeUrl') ?? DEFAULT_CONFIG.torrentBridgeUrl,
     };
     const token = encodeConfig(cfg);
     return cors(res, 200, installPage(base, token), 'text/html');
