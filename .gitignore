@@ -1,4 +1,5 @@
 .dsh-meow/
 node_modules/
+data/
 .env
 *.log

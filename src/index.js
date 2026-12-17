@@ -1,6 +1,8 @@
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
+import path from 'node:path';
 import { encodeConfig, decodeConfig, configPage, installPage, DEFAULT_CONFIG } from './config.js';
 import { getStreams, getSubtitles, candidateStreamUrls, parseExtra, fetchTextLimited, resolveSubtitleUrl } from './stremio.js';
 import { extractEmbeddedTracks, bestReference } from './extract.js';
@@ -11,6 +13,9 @@ import { retimeSubtitle, cuesToSrt } from './writer.js';
 const PORT = Number(process.env.PORT || 7000);
 const HOST = process.env.HOST || '0.0.0.0';
 const VERSION = '1.0.0';
+const SYNC_DIR = process.env.SYNC_DIR || path.join(process.cwd(), 'data', 'synced');
+fs.mkdirSync(SYNC_DIR, { recursive: true });
+
 const synced = new Map();
 const resultCache = new Map();
 const selections = new Map();
@@ -73,6 +78,7 @@ function manifest(cfg) {
 function storeSynced(body, ext, base) {
   const token = hash(body + Date.now() + Math.random()).slice(0, 24);
   synced.set(token, { body, ext, ts: Date.now() });
+  try { fs.writeFileSync(path.join(SYNC_DIR, `${token}.${ext}`), body); } catch { /* cache only */ }
   if (synced.size > 500) {
     const oldest = [...synced.entries()].sort((a, b) => a[1].ts - b[1].ts)[0];
     if (oldest) synced.delete(oldest[0]);
@@ -307,7 +313,17 @@ const server = http.createServer(async (req, res) => {
   if ((parts.length >= 2 && parts[0] === 'synced') ||
       (parts.length >= 3 && parts[1] === 'synced')) {
     const token = (parts[0] === 'synced' ? parts[1] : parts[2]).replace(/\.(srt|vtt|ass|ssa)$/i, '');
-    const item = synced.get(token);
+    let item = synced.get(token);
+    if (!item) {
+      for (const ext of ['srt', 'vtt', 'ass', 'ssa']) {
+        try {
+          const body = fs.readFileSync(path.join(SYNC_DIR, `${token}.${ext}`), 'utf8');
+          item = { body, ext, ts: Date.now() };
+          synced.set(token, item);
+          break;
+        } catch { /* try next */ }
+      }
+    }
     if (!item) return cors(res, 404, 'Not found', 'text/plain');
     const type = item.ext === 'vtt' ? 'text/vtt' : item.ext === 'ass' ? 'text/x-ass' : 'application/x-subrip';
     return cors(res, 200, item.body, type);
